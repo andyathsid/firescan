@@ -14,10 +14,11 @@ const (
 
 // State holds the global configuration for the console session
 type State struct {
-	ProjectID string `yaml:"projectId"`
-	APIKey    string `yaml:"apiKey"`
-	Referer   string `yaml:"referer,omitempty"`
-	Token     string `yaml:"-"`
+	ProjectID   string `yaml:"projectId"`
+	DatabaseURL string `yaml:"databaseUrl"`
+	APIKey      string `yaml:"apiKey"`
+	Referer     string `yaml:"referer,omitempty"`
+	Token       string `yaml:"-"`
 	// Store credentials for automatic token refresh
 	Email    string `yaml:"-"`
 	Password string `yaml:"-"`
@@ -51,13 +52,14 @@ type ScanError struct {
 
 // SavedSession represents a saved authentication session
 type SavedSession struct {
-	Name      string    `yaml:"name"`
-	ProjectID string    `yaml:"projectID"`
-	APIKey    string    `yaml:"apiKey"`
-	Referer   string    `yaml:"referer,omitempty"`
-	Email     string    `yaml:"email"`
-	Password  string    `yaml:"password"`
-	SavedAt   time.Time `yaml:"savedAt"`
+	Name        string    `yaml:"name"`
+	ProjectID   string    `yaml:"projectID"`
+	DatabaseURL string    `yaml:"databaseUrl"`
+	APIKey      string    `yaml:"apiKey"`
+	Referer     string    `yaml:"referer,omitempty"`
+	Email       string    `yaml:"email"`
+	Password    string    `yaml:"password"`
+	SavedAt     time.Time `yaml:"savedAt"`
 }
 
 // SessionsFile represents the saved sessions file structure

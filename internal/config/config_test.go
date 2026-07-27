@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -17,6 +19,34 @@ func TestSetAndGetProjectID(t *testing.T) {
 	result := GetProjectID()
 	if result != testID {
 		t.Errorf("GetProjectID() = %s, want %s", result, testID)
+	}
+}
+
+func TestSetAndGetDatabaseURL(t *testing.T) {
+	stateMutex.Lock()
+	currentState.DatabaseURL = ""
+	stateMutex.Unlock()
+
+	url := "https://test-default-rtdb.asia-southeast1.firebasedatabase.app"
+	SetDatabaseURL(url)
+
+	if got := GetDatabaseURL(); got != url {
+		t.Errorf("GetDatabaseURL() = %s, want %s", got, url)
+	}
+}
+
+func TestLoadFromFileReadsDatabaseURL(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "firescan.yaml")
+	config := "projectId: test-project\ndatabaseUrl: https://test-default-rtdb.asia-southeast1.firebasedatabase.app\n"
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if err := LoadFromFile(configPath); err != nil {
+		t.Fatalf("LoadFromFile() error = %v", err)
+	}
+	if got := GetDatabaseURL(); got != "https://test-default-rtdb.asia-southeast1.firebasedatabase.app" {
+		t.Errorf("GetDatabaseURL() = %s, want configured URL", got)
 	}
 }
 
@@ -85,6 +115,7 @@ func TestGetState(t *testing.T) {
 	// Set up test state
 	stateMutex.Lock()
 	currentState.ProjectID = "test-project"
+	currentState.DatabaseURL = "https://test.firebaseio.com"
 	currentState.APIKey = "test-key"
 	currentState.Token = "test-token"
 	stateMutex.Unlock()
@@ -95,6 +126,9 @@ func TestGetState(t *testing.T) {
 	}
 	if state.APIKey != "test-key" {
 		t.Errorf("GetState().APIKey = %s, want test-key", state.APIKey)
+	}
+	if state.DatabaseURL != "https://test.firebaseio.com" {
+		t.Errorf("GetState().DatabaseURL = %s, want https://test.firebaseio.com", state.DatabaseURL)
 	}
 	if state.Token != "test-token" {
 		t.Errorf("GetState().Token = %s, want test-token", state.Token)

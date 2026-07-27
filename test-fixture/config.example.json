@@ -2,6 +2,7 @@
   "apiKey": "YOUR_API_KEY",
   "authDomain": "your-project.firebaseapp.com",
   "projectId": "your-project-id",
+  "databaseUrl": "https://your-project-default-rtdb.firebaseio.com",
   "storageBucket": "your-project.firebasestorage.app",
   "messagingSenderId": "1234567890",
   "appId": "1:1234567890:web:abcdef123456",

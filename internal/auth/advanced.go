@@ -12,6 +12,7 @@ import (
 
 	"firescan/internal/config"
 	"firescan/internal/httpclient"
+	"firescan/internal/rtdburl"
 	"firescan/internal/safety"
 	"firescan/internal/types"
 )
@@ -55,9 +56,13 @@ func TestAdvancedAuth(mode types.ScanMode) ([]AttackResult, error) {
 
 	var results []AttackResult
 	state := config.GetState()
+	builder, err := rtdburl.New(state.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
 
 	// Test 1: JWT Algorithm Confusion Attack (RS256 -> HS256)
-	algResult := testAlgorithmConfusion(state, mode)
+	algResult := testAlgorithmConfusion(state, mode, builder)
 	results = append(results, algResult)
 
 	// Test 2: Custom Claims Injection
@@ -88,7 +93,7 @@ func TestAdvancedAuth(mode types.ScanMode) ([]AttackResult, error) {
 }
 
 // testAlgorithmConfusion tests RS256 -> HS256 algorithm confusion attack
-func testAlgorithmConfusion(state types.State, mode types.ScanMode) AttackResult {
+func testAlgorithmConfusion(state types.State, mode types.ScanMode, builder rtdburl.Builder) AttackResult {
 	result := AttackResult{
 		Attack:      "JWT Algorithm Confusion (RS256->HS256)",
 		SafetyLevel: mode,
@@ -130,7 +135,11 @@ func testAlgorithmConfusion(state types.State, mode types.ScanMode) AttackResult
 	result.Details["malicious_jwt"] = maliciousJWT[:50] + "..."
 
 	// Test the malicious token against Firebase services
-	testURL := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com/.json", state.ProjectID)
+	testURL, err := builder.Build("/", nil)
+	if err != nil {
+		result.Error = err
+		return result
+	}
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", testURL, nil)
 	if err != nil {

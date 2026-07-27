@@ -14,6 +14,7 @@ import (
 	"firescan/internal/fcm"
 	"firescan/internal/management"
 	"firescan/internal/rtdb"
+	"firescan/internal/rtdburl"
 	"firescan/internal/rules"
 	"firescan/internal/scanner"
 	"firescan/internal/services"
@@ -40,6 +41,12 @@ func HandleSet(args []string) {
 			return
 		}
 		config.SetProjectID(value)
+	case "databaseurl":
+		if _, err := rtdburl.New(value); err != nil {
+			fmt.Printf("❌ Invalid database URL: %v\n", err)
+			return
+		}
+		config.SetDatabaseURL(value)
 	case "apikey":
 		if err := validation.ValidateAPIKey(value); err != nil {
 			fmt.Printf("⚠️  Warning: %v\n", err)
@@ -58,7 +65,7 @@ func HandleSet(args []string) {
 		}
 		config.SetToken(value)
 	default:
-		fmt.Printf("❌ Unknown variable: %s. Available: projectID, apiKey, referer, token\n", variable)
+		fmt.Printf("❌ Unknown variable: %s. Available: projectID, databaseURL, apiKey, referer, token\n", variable)
 		return
 	}
 	fmt.Printf("[*] %s => %s\n", variable, value)
@@ -75,6 +82,11 @@ func HandleShow(args []string) {
 
 	fmt.Println("\n--- Current Session Configuration ---")
 	fmt.Printf("  projectID : %s\n", state.ProjectID)
+	databaseURLDisplay := state.DatabaseURL
+	if databaseURLDisplay == "" {
+		databaseURLDisplay = "(not set, RTDB commands are disabled)"
+	}
+	fmt.Printf("  databaseURL: %s\n", databaseURLDisplay)
 	fmt.Printf("  apiKey    : %s\n", config.MaskString(state.APIKey, 4, 4))
 	refererDisplay := state.Referer
 	if refererDisplay == "" {
@@ -322,6 +334,10 @@ func HandleScan(args []string) {
 	}
 
 	state := config.GetState()
+	usesRTDB := *rtdbTest || *unauthTest || *rtdbAdvancedTest || *authAttackTest || (*rulesTest && (*rtdbTest || *allScan)) || (*writeTest && (*rtdbTest || *allScan))
+	if usesRTDB && !*jsonOutput {
+		fmt.Printf("[*] RTDB target: %s\n", state.DatabaseURL)
+	}
 
 	// For unauthenticated testing, only projectID is required
 	if *unauthTest {
@@ -964,6 +980,9 @@ func HandleMakeConfig() {
 
 # Your Firebase Project ID (e.g., my-cool-app)
 projectID: ""
+
+# Exact Firebase Realtime Database URL. Do not derive this from projectID.
+# databaseUrl: "https://my-project-default-rtdb.asia-southeast1.firebasedatabase.app"
 
 # Your Firebase Web API Key (found in the firebaseConfig object in client-side JS)
 apiKey: ""

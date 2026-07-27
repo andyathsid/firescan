@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"firescan/internal/config"
+	"firescan/internal/rtdburl"
 	"firescan/internal/status"
 	"firescan/internal/types"
 )
@@ -34,12 +36,16 @@ func TestUnauthenticated(mode types.ScanMode) ([]UnauthTestResult, error) {
 	if state.ProjectID == "" {
 		return nil, fmt.Errorf("project ID required for unauthenticated testing")
 	}
+	rtdbBuilder, err := rtdburl.New(state.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
 
 	// Determine what credentials we have available
 	hasAPIKey := state.APIKey != ""
 
 	// Test RTDB access (works with projectID only)
-	rtdbResults := testRTDBUnauth(state, hasAPIKey)
+	rtdbResults := testRTDBUnauth(rtdbBuilder, hasAPIKey, state.APIKey)
 	results = append(results, rtdbResults...)
 
 	// Test Firestore access (better with API key)
@@ -71,7 +77,7 @@ func TestUnauthenticated(mode types.ScanMode) ([]UnauthTestResult, error) {
 	}
 
 	// Test RTDB Advanced vulnerabilities (works with projectID only)
-	rtdbAdvResults := testRTDBAdvancedUnauth(state, hasAPIKey)
+	rtdbAdvResults := testRTDBAdvancedUnauth(rtdbBuilder)
 	results = append(results, rtdbAdvResults...)
 
 	// Test FCM security (works with projectID, enhanced with API key)
@@ -131,7 +137,7 @@ func showUnauthFinding(result UnauthTestResult) {
 }
 
 // testRTDBUnauth tests RTDB without authentication
-func testRTDBUnauth(state types.State, hasAPIKey bool) []UnauthTestResult {
+func testRTDBUnauth(builder rtdburl.Builder, hasAPIKey bool, apiKey string) []UnauthTestResult {
 	var results []UnauthTestResult
 
 	endpoints := []struct {
@@ -148,13 +154,16 @@ func testRTDBUnauth(state types.State, hasAPIKey bool) []UnauthTestResult {
 	}
 
 	for _, endpoint := range endpoints {
-		var url string
+		parameters := url.Values{}
 		if hasAPIKey {
-			url = fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s?key=%s", state.ProjectID, endpoint.path, state.APIKey)
-		} else {
-			url = fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s", state.ProjectID, endpoint.path)
+			parameters.Set("key", apiKey)
 		}
-		result := makeUnauthenticatedRequest("RTDB", url, "GET", endpoint.description)
+		endpointURL, err := builder.Build(endpoint.path, parameters)
+		if err != nil {
+			results = append(results, UnauthTestResult{Service: "RTDB", Endpoint: endpoint.path, Method: "GET", Error: err, Description: endpoint.description})
+			continue
+		}
+		result := makeUnauthenticatedRequest("RTDB", endpointURL, "GET", endpoint.description)
 		if hasAPIKey {
 			result.Description += " (with API key)"
 		}
@@ -531,7 +540,7 @@ func CountUnauthFindings(results []UnauthTestResult) int {
 }
 
 // testRTDBAdvancedUnauth tests RTDB advanced vulnerabilities without authentication
-func testRTDBAdvancedUnauth(state types.State, hasAPIKey bool) []UnauthTestResult {
+func testRTDBAdvancedUnauth(builder rtdburl.Builder) []UnauthTestResult {
 	var results []UnauthTestResult
 
 	// Test path traversal vulnerabilities
@@ -545,7 +554,12 @@ func testRTDBAdvancedUnauth(state types.State, hasAPIKey bool) []UnauthTestResul
 	}
 
 	for _, path := range exploitPaths {
-		result := makeUnauthenticatedRequest("RTDB Advanced", fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s.json", state.ProjectID, path), "GET", fmt.Sprintf("Path traversal test: %s", path))
+		endpoint, err := builder.Build(path, nil)
+		if err != nil {
+			results = append(results, UnauthTestResult{Service: "RTDB Advanced", Endpoint: path, Method: "GET", Error: err, Description: fmt.Sprintf("Path traversal test: %s", path)})
+			continue
+		}
+		result := makeUnauthenticatedRequest("RTDB Advanced", endpoint, "GET", fmt.Sprintf("Path traversal test: %s", path))
 
 		// Only show if it's actually accessible (security finding)
 		if result.Accessible {
@@ -556,7 +570,12 @@ func testRTDBAdvancedUnauth(state types.State, hasAPIKey bool) []UnauthTestResul
 	}
 
 	// Test rule structure exposure
-	rulesResult := makeUnauthenticatedRequest("RTDB Advanced", fmt.Sprintf("https://%s-default-rtdb.firebaseio.com/.settings/rules.json", state.ProjectID), "GET", "Security rules exposure")
+	rulesURL, err := builder.Build("/.settings/rules.json", nil)
+	if err != nil {
+		results = append(results, UnauthTestResult{Service: "RTDB Advanced", Endpoint: "/.settings/rules.json", Method: "GET", Error: err, Description: "Security rules exposure"})
+		return results
+	}
+	rulesResult := makeUnauthenticatedRequest("RTDB Advanced", rulesURL, "GET", "Security rules exposure")
 	if rulesResult.HasData {
 		showUnauthFinding(rulesResult)
 	}

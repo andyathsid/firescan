@@ -11,6 +11,7 @@ import (
 	"firescan/internal/config"
 	"firescan/internal/logger"
 	"firescan/internal/ratelimit"
+	"firescan/internal/rtdburl"
 	"firescan/internal/types"
 	"firescan/internal/wordlist"
 )
@@ -46,6 +47,11 @@ func RunScan(options ScanOptions) ([]types.Finding, error) {
 	if state.ProjectID == "" {
 		logger.Error("Scan failed: projectID must be set")
 		return nil, fmt.Errorf("projectID must be set before scanning")
+	}
+	if options.RTDBTest {
+		if _, err := rtdburl.New(state.DatabaseURL); err != nil {
+			return nil, err
+		}
 	}
 
 	// Load wordlist
@@ -86,7 +92,7 @@ func RunScan(options ScanOptions) ([]types.Finding, error) {
 		totalChecks += len(wordlistItems) * len(FunctionRegions)
 	}
 	if options.StorageTest {
-		totalChecks++ // Bucket check
+		totalChecks++                     // Bucket check
 		totalChecks += len(wordlistItems) // Object checks
 	}
 	if options.HostingTest {

@@ -28,6 +28,13 @@ func GetProjectID() string {
 	return currentState.ProjectID
 }
 
+// GetDatabaseURL returns the explicit RTDB target for the current session.
+func GetDatabaseURL() string {
+	stateMutex.RLock()
+	defer stateMutex.RUnlock()
+	return currentState.DatabaseURL
+}
+
 // GetAPIKey returns the current API key
 func GetAPIKey() string {
 	stateMutex.RLock()
@@ -61,6 +68,13 @@ func SetProjectID(projectID string) {
 	stateMutex.Lock()
 	defer stateMutex.Unlock()
 	currentState.ProjectID = projectID
+}
+
+// SetDatabaseURL sets the explicit RTDB target for the current session.
+func SetDatabaseURL(databaseURL string) {
+	stateMutex.Lock()
+	defer stateMutex.Unlock()
+	currentState.DatabaseURL = databaseURL
 }
 
 // SetAPIKey sets the API key
@@ -133,6 +147,7 @@ func LoadFromSession(session types.SavedSession) {
 	defer stateMutex.Unlock()
 
 	currentState.ProjectID = session.ProjectID
+	currentState.DatabaseURL = session.DatabaseURL
 	currentState.APIKey = session.APIKey
 	currentState.Referer = session.Referer
 	currentState.Email = session.Email

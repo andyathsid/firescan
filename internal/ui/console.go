@@ -58,7 +58,7 @@ func PrintBanner() {
 // PrintHelp prints the help menu
 func PrintHelp() {
 	fmt.Println("\n--- FireScan Help Menu ---")
-	fmt.Println("  set <var> <val>       Set a configuration variable (projectID, apiKey, referer, token).")
+	fmt.Println("  set <var> <val>       Set a configuration variable (projectID, databaseURL, apiKey, referer, token).")
 	fmt.Println("  show options          Display the current configuration.")
 	fmt.Println("  auth                  Authenticate to Firebase.")
 	fmt.Println("    --create-account      Create/use a test account (defaults to fire@scan.com).")
@@ -118,6 +118,7 @@ func RunConsole() error {
 	completer := readline.NewPrefixCompleter(
 		readline.PcItem("set",
 			readline.PcItem("projectid"),
+			readline.PcItem("databaseurl"),
 			readline.PcItem("apikey"),
 			readline.PcItem("referer"),
 			readline.PcItem("token"),

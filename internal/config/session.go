@@ -23,13 +23,14 @@ func SaveSession(sessionName string) error {
 	}
 
 	session := types.SavedSession{
-		Name:      sessionName,
-		ProjectID: state.ProjectID,
-		APIKey:    state.APIKey,
-		Referer:   state.Referer,
-		Email:     state.Email,
-		Password:  state.Password,
-		SavedAt:   time.Now(),
+		Name:        sessionName,
+		ProjectID:   state.ProjectID,
+		DatabaseURL: state.DatabaseURL,
+		APIKey:      state.APIKey,
+		Referer:     state.Referer,
+		Email:       state.Email,
+		Password:    state.Password,
+		SavedAt:     time.Now(),
 	}
 
 	return saveSessionToFile(session)

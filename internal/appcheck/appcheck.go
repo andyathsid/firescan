@@ -10,6 +10,7 @@ import (
 
 	"firescan/internal/auth"
 	"firescan/internal/config"
+	"firescan/internal/rtdburl"
 	"firescan/internal/safety"
 	"firescan/internal/types"
 )
@@ -169,6 +170,10 @@ func testDebugTokensInProduction(state types.State) Result {
 // testAppCheckBypass tests various App Check bypass techniques
 func testAppCheckBypass(state types.State) []Result {
 	var results []Result
+	builder, err := rtdburl.New(state.DatabaseURL)
+	if err != nil {
+		return []Result{{Provider: "RTDB Target Validation", SafetyLevel: types.AuditMode, Error: err, Details: make(map[string]interface{})}}
+	}
 
 	// Test 1: Direct API access without App Check token
 	bypassResult1 := Result{
@@ -178,7 +183,11 @@ func testAppCheckBypass(state types.State) []Result {
 	}
 
 	// Test direct access to Firebase APIs without App Check headers
-	rtdbURL := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com/.json", state.ProjectID)
+	rtdbURL, err := builder.Build("/", nil)
+	if err != nil {
+		bypassResult1.Error = err
+		return append(results, bypassResult1)
+	}
 	client := &http.Client{Timeout: 10 * time.Second}
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", rtdbURL, nil)

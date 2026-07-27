@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"firescan/internal/auth"
 	"firescan/internal/config"
 	"firescan/internal/httpclient"
+	"firescan/internal/rtdburl"
 	"firescan/internal/safety"
 	"firescan/internal/types"
 )
@@ -27,6 +29,17 @@ func TestWriteAccess(mode types.ScanMode, services []string) ([]types.WriteTestR
 	}
 
 	var results []types.WriteTestResult
+	var builder *rtdburl.Builder
+	for _, service := range services {
+		if service == "rtdb" {
+			configuredBuilder, err := rtdburl.New(config.GetState().DatabaseURL)
+			if err != nil {
+				return nil, err
+			}
+			builder = &configuredBuilder
+			break
+		}
+	}
 
 	// Setup cleanup
 	state := config.GetState()
@@ -38,7 +51,7 @@ func TestWriteAccess(mode types.ScanMode, services []string) ([]types.WriteTestR
 
 	// Run write tests
 	for _, testCase := range testCases {
-		result := runWriteTest(testCase, cleanup)
+		result := runWriteTest(testCase, cleanup, builder)
 		results = append(results, result)
 	}
 
@@ -200,7 +213,7 @@ func generateStorageWriteTests(mode types.ScanMode) []types.WriteTestCase {
 }
 
 // runWriteTest executes a single write test case
-func runWriteTest(testCase types.WriteTestCase, cleanup *types.TestCleanup) types.WriteTestResult {
+func runWriteTest(testCase types.WriteTestCase, cleanup *types.TestCleanup, builder *rtdburl.Builder) types.WriteTestResult {
 	startTime := time.Now()
 
 	result := types.WriteTestResult{
@@ -220,7 +233,11 @@ func runWriteTest(testCase types.WriteTestCase, cleanup *types.TestCleanup) type
 	case "firestore":
 		result = executeFirestoreWriteTest(testCase)
 	case "rtdb":
-		result = executeRTDBWriteTest(testCase)
+		if builder == nil {
+			result.Error = fmt.Errorf("databaseURL must be set before running RTDB commands")
+		} else {
+			result = executeRTDBWriteTest(testCase, *builder)
+		}
 	case "storage":
 		result = executeStorageWriteTest(testCase)
 	default:
@@ -350,12 +367,19 @@ func executeFirestoreWriteTest(testCase types.WriteTestCase) types.WriteTestResu
 }
 
 // executeRTDBWriteTest executes RTDB write operations
-func executeRTDBWriteTest(testCase types.WriteTestCase) types.WriteTestResult {
+func executeRTDBWriteTest(testCase types.WriteTestCase, builder rtdburl.Builder) types.WriteTestResult {
 	state := config.GetState()
 
 	// Generate test path
 	testPath := fmt.Sprintf("%s/firescan-test-%d", testCase.Path, time.Now().Unix())
-	url := fmt.Sprintf("https://%s.firebaseio.com/%s.json?auth=%s", state.ProjectID, testPath, state.Token)
+	parameters := url.Values{}
+	if state.Token != "" {
+		parameters.Set("auth", state.Token)
+	}
+	endpoint, buildErr := builder.Build(testPath, parameters)
+	if buildErr != nil {
+		return types.WriteTestResult{TestCase: testCase, Success: false, Error: buildErr}
+	}
 
 	var resp *http.Response
 	var err error
@@ -382,7 +406,7 @@ func executeRTDBWriteTest(testCase types.WriteTestCase) types.WriteTestResult {
 		}
 
 		// PUT to create/update data
-		req, reqErr := http.NewRequest("PUT", url, bytes.NewBuffer(jsonData))
+		req, reqErr := http.NewRequest("PUT", endpoint, bytes.NewBuffer(jsonData))
 		if reqErr != nil {
 			return types.WriteTestResult{
 				TestCase: testCase,
@@ -397,7 +421,7 @@ func executeRTDBWriteTest(testCase types.WriteTestCase) types.WriteTestResult {
 	case "delete":
 		// First create data to delete
 		createData, _ := json.Marshal(map[string]interface{}{"test": "data"})
-		createReq, _ := http.NewRequest("PUT", url, bytes.NewBuffer(createData))
+		createReq, _ := http.NewRequest("PUT", endpoint, bytes.NewBuffer(createData))
 		createReq.Header.Set("Content-Type", "application/json")
 		createResp, createErr := httpclient.Do(createReq)
 		if createResp != nil {
@@ -412,7 +436,7 @@ func executeRTDBWriteTest(testCase types.WriteTestCase) types.WriteTestResult {
 		}
 
 		// DELETE to remove data
-		req, reqErr := http.NewRequest("DELETE", url, nil)
+		req, reqErr := http.NewRequest("DELETE", endpoint, nil)
 		if reqErr != nil {
 			return types.WriteTestResult{
 				TestCase: testCase,

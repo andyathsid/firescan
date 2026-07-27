@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"firescan/internal/auth"
 	"firescan/internal/config"
+	"firescan/internal/rtdburl"
 	"firescan/internal/safety"
 	"firescan/internal/status"
 	"firescan/internal/types"
@@ -36,11 +38,15 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 
 	var results []RTDBAdvancedResult
 	state := config.GetState()
+	builder, err := rtdburl.New(state.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
 
 	fmt.Printf("[*] RTDB Advanced Security Testing (%s mode)\n", mode.String())
 
 	// Test 1: Rule Precedence Conflicts (SAFE - Read-only)
-	precedenceResults := testRulePrecedenceConflicts(state, mode)
+	precedenceResults := testRulePrecedenceConflicts(state, mode, builder)
 	for _, result := range precedenceResults {
 		if result.Finding != "" {
 			showRTDBFinding(result)
@@ -49,7 +55,7 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 	results = append(results, precedenceResults...)
 
 	// Test 2: Validation Rule Bypasses (SAFE - Read-only analysis)
-	validationResults := testValidationRuleBypasses(state, mode)
+	validationResults := testValidationRuleBypasses(state, mode, builder)
 	for _, result := range validationResults {
 		if result.Finding != "" {
 			showRTDBFinding(result)
@@ -58,7 +64,7 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 	results = append(results, validationResults...)
 
 	// Test 3: Path Rule Exploitation (SAFE - Read-only)
-	pathResults := testPathRuleExploitation(state, mode)
+	pathResults := testPathRuleExploitation(state, mode, builder)
 	for _, result := range pathResults {
 		if result.Finding != "" {
 			showRTDBFinding(result)
@@ -67,7 +73,7 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 	results = append(results, pathResults...)
 
 	// Test 4: Rule Indexing Bypasses (SAFE - Read-only)
-	indexResults := testRuleIndexingBypasses(state, mode)
+	indexResults := testRuleIndexingBypasses(state, mode, builder)
 	for _, result := range indexResults {
 		if result.Finding != "" {
 			showRTDBFinding(result)
@@ -76,7 +82,7 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 	results = append(results, indexResults...)
 
 	// Test 5: Delta Sync Rule Testing (SAFE - Read-only)
-	deltaResults := testDeltaSyncRules(state, mode)
+	deltaResults := testDeltaSyncRules(state, mode, builder)
 	for _, result := range deltaResults {
 		if result.Finding != "" {
 			showRTDBFinding(result)
@@ -91,7 +97,7 @@ func TestRTDBAdvancedSecurity(mode types.ScanMode) ([]RTDBAdvancedResult, error)
 }
 
 // testRulePrecedenceConflicts tests for rule precedence vulnerabilities
-func testRulePrecedenceConflicts(state types.State, mode types.ScanMode) []RTDBAdvancedResult {
+func testRulePrecedenceConflicts(state types.State, mode types.ScanMode, builder rtdburl.Builder) []RTDBAdvancedResult {
 	var results []RTDBAdvancedResult
 
 	// Test common precedence conflict patterns
@@ -137,8 +143,8 @@ func testRulePrecedenceConflicts(state types.State, mode types.ScanMode) []RTDBA
 		}
 
 		// Test parent access
-		parentAccess := testRTDBAccess(parentPath, state, testCase.authReq)
-		childAccess := testRTDBAccess(childPath, state, testCase.authReq)
+		parentAccess := testRTDBAccess(parentPath, state, testCase.authReq, builder)
+		childAccess := testRTDBAccess(childPath, state, testCase.authReq, builder)
 
 		result.Details["parent_access"] = parentAccess
 		result.Details["child_access"] = childAccess
@@ -158,7 +164,7 @@ func testRulePrecedenceConflicts(state types.State, mode types.ScanMode) []RTDBA
 }
 
 // testValidationRuleBypasses tests for validation rule bypass vulnerabilities
-func testValidationRuleBypasses(state types.State, mode types.ScanMode) []RTDBAdvancedResult {
+func testValidationRuleBypasses(state types.State, mode types.ScanMode, builder rtdburl.Builder) []RTDBAdvancedResult {
 	var results []RTDBAdvancedResult
 
 	testCases := []struct {
@@ -196,7 +202,7 @@ func testValidationRuleBypasses(state types.State, mode types.ScanMode) []RTDBAd
 		}
 
 		// Test for validation rule bypasses by checking rule structure
-		ruleAnalysis := analyzeValidationRules(testCase.path, state, testCase.authReq)
+		ruleAnalysis := analyzeValidationRules(testCase.path, state, testCase.authReq, builder)
 		result.Details["rule_analysis"] = ruleAnalysis
 
 		if ruleAnalysis.HasValidationBypass {
@@ -213,7 +219,7 @@ func testValidationRuleBypasses(state types.State, mode types.ScanMode) []RTDBAd
 }
 
 // testPathRuleExploitation tests for path-based rule exploitation
-func testPathRuleExploitation(state types.State, mode types.ScanMode) []RTDBAdvancedResult {
+func testPathRuleExploitation(state types.State, mode types.ScanMode, builder rtdburl.Builder) []RTDBAdvancedResult {
 	var results []RTDBAdvancedResult
 
 	// Test path traversal and manipulation techniques
@@ -255,7 +261,7 @@ func testPathRuleExploitation(state types.State, mode types.ScanMode) []RTDBAdva
 		}
 
 		// Test the exploit path
-		accessResult := testRTDBAccess(exploit.path, state, exploit.authReq)
+		accessResult := testRTDBAccess(exploit.path, state, exploit.authReq, builder)
 		result.Details["access_result"] = accessResult
 
 		if accessResult.Accessible && !accessResult.ExpectedDenied {
@@ -272,7 +278,7 @@ func testPathRuleExploitation(state types.State, mode types.ScanMode) []RTDBAdva
 }
 
 // testRuleIndexingBypasses tests for rule indexing optimization bypasses
-func testRuleIndexingBypasses(state types.State, mode types.ScanMode) []RTDBAdvancedResult {
+func testRuleIndexingBypasses(state types.State, mode types.ScanMode, builder rtdburl.Builder) []RTDBAdvancedResult {
 	var results []RTDBAdvancedResult
 
 	// Test indexing rule bypass techniques
@@ -313,7 +319,7 @@ func testRuleIndexingBypasses(state types.State, mode types.ScanMode) []RTDBAdva
 		}
 
 		// Test indexing bypass
-		indexBypass := testIndexingBypass(testCase.path, testCase.technique, state, testCase.authReq)
+		indexBypass := testIndexingBypass(testCase.path, testCase.technique, state, testCase.authReq, builder)
 		result.Details["bypass_result"] = indexBypass
 
 		if indexBypass.BypassSuccessful {
@@ -329,7 +335,7 @@ func testRuleIndexingBypasses(state types.State, mode types.ScanMode) []RTDBAdva
 }
 
 // testDeltaSyncRules tests delta sync rule bypasses
-func testDeltaSyncRules(state types.State, mode types.ScanMode) []RTDBAdvancedResult {
+func testDeltaSyncRules(state types.State, mode types.ScanMode, builder rtdburl.Builder) []RTDBAdvancedResult {
 	var results []RTDBAdvancedResult
 
 	testCases := []struct {
@@ -366,7 +372,7 @@ func testDeltaSyncRules(state types.State, mode types.ScanMode) []RTDBAdvancedRe
 		}
 
 		// Test delta sync rule bypasses
-		deltaBypass := testDeltaSyncBypass(testCase.path, state, testCase.authReq)
+		deltaBypass := testDeltaSyncBypass(testCase.path, state, testCase.authReq, builder)
 		result.Details["delta_test"] = deltaBypass
 
 		if deltaBypass.HasBypass {
@@ -410,21 +416,24 @@ type DeltaSyncTest struct {
 }
 
 // testRTDBAccess tests access to an RTDB path
-func testRTDBAccess(path string, state types.State, requireAuth bool) RTDBAccessResult {
+func testRTDBAccess(path string, state types.State, requireAuth bool, builder rtdburl.Builder) RTDBAccessResult {
 	result := RTDBAccessResult{}
 
-	// Construct RTDB URL
-	url := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s.json", state.ProjectID, path)
+	endpoint, buildErr := builder.Build(path, nil)
+	if buildErr != nil {
+		result.Error = buildErr
+		return result
+	}
 
 	var resp *http.Response
 	var err error
 
 	if requireAuth && state.Token != "" {
 		// Make authenticated request
-		resp, err = auth.MakeAuthenticatedRequest("GET", url, state.Token, state.Email, state.Password, state.APIKey, config.UpdateTokenInfo)
+		resp, err = auth.MakeAuthenticatedRequest("GET", endpoint, state.Token, state.Email, state.Password, state.APIKey, config.UpdateTokenInfo)
 	} else {
 		// Make unauthenticated request
-		resp, err = http.Get(url)
+		resp, err = http.Get(endpoint)
 	}
 
 	if err != nil {
@@ -465,13 +474,16 @@ func analyzeRulePrecedenceVulnerability(parentAccess, childAccess RTDBAccessResu
 }
 
 // analyzeValidationRules analyzes validation rule structure
-func analyzeValidationRules(path string, state types.State, requireAuth bool) ValidationAnalysis {
+func analyzeValidationRules(path string, state types.State, requireAuth bool, builder rtdburl.Builder) ValidationAnalysis {
 	analysis := ValidationAnalysis{
 		RuleStructure: make(map[string]interface{}),
 	}
 
 	// Try to access rules endpoint to analyze structure
-	rulesURL := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com/.settings/rules.json", state.ProjectID)
+	rulesURL, buildErr := builder.Build("/.settings/rules.json", nil)
+	if buildErr != nil {
+		return analysis
+	}
 
 	var resp *http.Response
 	var err error
@@ -502,11 +514,13 @@ func analyzeValidationRules(path string, state types.State, requireAuth bool) Va
 }
 
 // testIndexingBypass tests for indexing rule bypasses
-func testIndexingBypass(path, technique string, state types.State, requireAuth bool) IndexingBypassResult {
+func testIndexingBypass(path, technique string, state types.State, requireAuth bool, builder rtdburl.Builder) IndexingBypassResult {
 	result := IndexingBypassResult{}
 
-	// Test different query patterns that might bypass indexing rules
-	queryURL := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s.json?orderBy=\"$key\"&limitToFirst=1", state.ProjectID, path)
+	queryURL, buildErr := builder.Build(path, url.Values{"orderBy": {`"$key"`}, "limitToFirst": {"1"}})
+	if buildErr != nil {
+		return result
+	}
 
 	var resp *http.Response
 	var err error
@@ -527,13 +541,15 @@ func testIndexingBypass(path, technique string, state types.State, requireAuth b
 }
 
 // testDeltaSyncBypass tests for delta sync rule issues
-func testDeltaSyncBypass(path string, state types.State, requireAuth bool) DeltaSyncTest {
+func testDeltaSyncBypass(path string, state types.State, requireAuth bool, builder rtdburl.Builder) DeltaSyncTest {
 	result := DeltaSyncTest{
 		SyncIssues: []string{},
 	}
 
-	// Test basic listener endpoint
-	listenerURL := fmt.Sprintf("https://%s-default-rtdb.firebaseio.com%s.json?print=silent", state.ProjectID, path)
+	listenerURL, buildErr := builder.Build(path, url.Values{"print": {"silent"}})
+	if buildErr != nil {
+		return result
+	}
 
 	var resp *http.Response
 	var err error

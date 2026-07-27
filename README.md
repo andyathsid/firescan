@@ -50,10 +50,14 @@ https://github.com/JacobDavidAlcock/firescan/releases/latest
 ```bash
 firescan
 > set projectID your-firebase-app
+> set databaseURL https://your-firebase-database.firebasedatabase.app
 > set apiKey AIzaSy...
 > auth --create-account
 > scan --all
 ```
+
+`databaseURL` is required for RTDB commands. Copy the exact value from your Firebase
+web configuration, because a project ID cannot identify a regional or named RTDB instance.
 
 **API Key Restrictions:**
 If your Firebase API key has HTTP referrer restrictions enabled, you'll need to set a referer header:

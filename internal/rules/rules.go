@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"firescan/internal/auth"
 	"firescan/internal/config"
 	"firescan/internal/httpclient"
+	"firescan/internal/rtdburl"
 	"firescan/internal/safety"
 	"firescan/internal/types"
 )
@@ -23,6 +25,11 @@ func TestSecurityRules(mode types.ScanMode, services []string) ([]types.RuleTest
 	}
 
 	var results []types.RuleTestResult
+	state := config.GetState()
+	builder, err := rtdburl.New(state.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
 
 	// Generate test cases based on mode and services
 	testCases := generateTestCases(mode, services)
@@ -30,14 +37,13 @@ func TestSecurityRules(mode types.ScanMode, services []string) ([]types.RuleTest
 	// Setup cleanup if needed
 	var cleanup *types.TestCleanup
 	if mode != types.ProbeMode {
-		state := config.GetState()
 		cleanup = safety.NewTestCleanup(state.ProjectID)
 		defer safety.PerformCleanup(cleanup)
 	}
 
 	// Run test cases
 	for _, testCase := range testCases {
-		result := runRuleTest(testCase, cleanup)
+		result := runRuleTest(testCase, cleanup, builder)
 		results = append(results, result)
 	}
 
@@ -201,7 +207,7 @@ func generateRTDBTestCases(mode types.ScanMode) []types.RuleTestCase {
 }
 
 // runRuleTest executes a single rule test case
-func runRuleTest(testCase types.RuleTestCase, cleanup *types.TestCleanup) types.RuleTestResult {
+func runRuleTest(testCase types.RuleTestCase, cleanup *types.TestCleanup, builder rtdburl.Builder) types.RuleTestResult {
 	startTime := time.Now()
 
 	result := types.RuleTestResult{
@@ -214,16 +220,16 @@ func runRuleTest(testCase types.RuleTestCase, cleanup *types.TestCleanup) types.
 
 	switch testCase.Operation {
 	case "read":
-		result = testReadAccess(testCase)
+		result = testReadAccess(testCase, builder)
 	case "write", "create", "update":
 		if cleanup != nil {
-			result = testWriteAccess(testCase, cleanup)
+			result = testWriteAccess(testCase, cleanup, builder)
 		} else {
 			result.Error = fmt.Errorf("write test requires cleanup context")
 		}
 	case "delete":
 		if cleanup != nil {
-			result = testDeleteAccess(testCase, cleanup)
+			result = testDeleteAccess(testCase, cleanup, builder)
 		} else {
 			result.Error = fmt.Errorf("delete test requires cleanup context")
 		}
@@ -236,13 +242,13 @@ func runRuleTest(testCase types.RuleTestCase, cleanup *types.TestCleanup) types.
 }
 
 // testReadAccess tests read access permissions (safe for all modes)
-func testReadAccess(testCase types.RuleTestCase) types.RuleTestResult {
+func testReadAccess(testCase types.RuleTestCase, builder rtdburl.Builder) types.RuleTestResult {
 	state := config.GetState()
 	startTime := time.Now()
 
 	var resp *http.Response
 	var err error
-	var url string
+	var firestoreURL string
 
 	// Build URL based on service type
 	switch {
@@ -259,17 +265,24 @@ func testReadAccess(testCase types.RuleTestCase) types.RuleTestResult {
 	// Try Firestore first (most common)
 	default:
 		// Attempt Firestore read
-		url = fmt.Sprintf("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/%s",
+		firestoreURL = fmt.Sprintf("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/%s",
 			state.ProjectID, testCase.Path)
 
-		resp, err = auth.MakeAuthenticatedRequest("GET", url, state.Token, state.Email, state.Password, state.APIKey, config.UpdateTokenInfo)
+		resp, err = auth.MakeAuthenticatedRequest("GET", firestoreURL, state.Token, state.Email, state.Password, state.APIKey, config.UpdateTokenInfo)
 		if resp != nil {
 			defer resp.Body.Close()
 		}
 
 		if err != nil {
 			// If Firestore fails, try RTDB
-			rtdbURL := fmt.Sprintf("https://%s.firebaseio.com/%s.json?auth=%s", state.ProjectID, testCase.Path, state.Token)
+			parameters := url.Values{}
+			if state.Token != "" {
+				parameters.Set("auth", state.Token)
+			}
+			rtdbURL, buildErr := builder.Build(testCase.Path, parameters)
+			if buildErr != nil {
+				return types.RuleTestResult{TestCase: testCase, Actual: false, Success: true, Error: buildErr, Duration: time.Since(startTime)}
+			}
 			rtdbResp, rtdbErr := httpclient.Get(rtdbURL)
 			if rtdbResp != nil {
 				defer rtdbResp.Body.Close()
@@ -310,7 +323,7 @@ func testReadAccess(testCase types.RuleTestCase) types.RuleTestResult {
 }
 
 // testWriteAccess tests write access permissions (test mode and above)
-func testWriteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup) types.RuleTestResult {
+func testWriteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup, builder rtdburl.Builder) types.RuleTestResult {
 	state := config.GetState()
 	startTime := time.Now()
 
@@ -355,8 +368,14 @@ func testWriteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup) ty
 			actual = resp.StatusCode >= 200 && resp.StatusCode < 300
 		} else {
 			// If Firestore fails, try RTDB
-			rtdbURL := fmt.Sprintf("https://%s.firebaseio.com/%s/%s.json?auth=%s",
-				state.ProjectID, testCase.Path, testID, state.Token)
+			parameters := url.Values{}
+			if state.Token != "" {
+				parameters.Set("auth", state.Token)
+			}
+			rtdbURL, buildErr := builder.Build(fmt.Sprintf("%s/%s", testCase.Path, testID), parameters)
+			if buildErr != nil {
+				return types.RuleTestResult{TestCase: testCase, Actual: false, Success: true, Error: buildErr, Duration: time.Since(startTime)}
+			}
 
 			rtdbData, _ := json.Marshal(testData)
 			req, _ := http.NewRequest("PUT", rtdbURL, bytes.NewBuffer(rtdbData))
@@ -446,7 +465,7 @@ func convertToFirestoreFormat(data interface{}) map[string]interface{} {
 }
 
 // testDeleteAccess tests delete access permissions (test mode and above)
-func testDeleteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup) types.RuleTestResult {
+func testDeleteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup, builder rtdburl.Builder) types.RuleTestResult {
 	state := config.GetState()
 	startTime := time.Now()
 
@@ -492,8 +511,14 @@ func testDeleteAccess(testCase types.RuleTestCase, cleanup *types.TestCleanup) t
 		}
 	} else {
 		// Try RTDB instead
-		rtdbCreateURL := fmt.Sprintf("https://%s.firebaseio.com/%s/%s.json?auth=%s",
-			state.ProjectID, testCase.Path, testID, state.Token)
+		parameters := url.Values{}
+		if state.Token != "" {
+			parameters.Set("auth", state.Token)
+		}
+		rtdbCreateURL, buildErr := builder.Build(fmt.Sprintf("%s/%s", testCase.Path, testID), parameters)
+		if buildErr != nil {
+			return types.RuleTestResult{TestCase: testCase, Actual: false, Success: true, Error: buildErr, Duration: time.Since(startTime)}
+		}
 
 		rtdbData, _ := json.Marshal(testData)
 		req, _ := http.NewRequest("PUT", rtdbCreateURL, bytes.NewBuffer(rtdbData))

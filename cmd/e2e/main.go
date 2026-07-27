@@ -6,10 +6,10 @@ import (
 	"os"
 	"strings"
 
-	"firescan/internal/config"
-	"firescan/internal/scanner"
-	"firescan/internal/logger"
 	"firescan/internal/auth"
+	"firescan/internal/config"
+	"firescan/internal/logger"
+	"firescan/internal/scanner"
 	"firescan/internal/types"
 	"os/exec"
 )
@@ -27,8 +27,9 @@ func main() {
 	}
 
 	var cfg struct {
-		ProjectID string `json:"projectId"`
-		APIKey    string `json:"apiKey"`
+		ProjectID   string `json:"projectId"`
+		DatabaseURL string `json:"databaseUrl"`
+		APIKey      string `json:"apiKey"`
 	}
 	if err := json.Unmarshal(content, &cfg); err != nil {
 		fmt.Printf("Error parsing config: %v\n", err)
@@ -39,6 +40,7 @@ func main() {
 
 	// Set global config state
 	config.SetProjectID(cfg.ProjectID)
+	config.SetDatabaseURL(cfg.DatabaseURL)
 	config.SetAPIKey(cfg.APIKey)
 
 	// Check for unauth flag
@@ -91,19 +93,19 @@ func main() {
 
 	// Verify Findings
 	fmt.Printf("Scan completed. Found %d issues.\n", len(findings))
-	
+
 	expectedFindings := map[string]bool{
-		"rtdb:insecure_node": false,
+		"rtdb:insecure_node":            false,
 		"firestore:insecure_collection": false,
-		"storage:insecure": false,
-		"function:publicFunction": false,
-		"auth:password": false, // Expect password auth to be enabled
+		"storage:insecure":              false,
+		"function:publicFunction":       false,
+		"auth:password":                 false, // Expect password auth to be enabled
 	}
 	success := true
 
 	for _, f := range findings {
 		fmt.Printf("- [%s] %s: %s\n", f.Severity, f.Type, f.Path)
-		
+
 		// Simple check
 		if f.Type == "RTDB" && strings.Contains(f.Path, "insecure_node") {
 			expectedFindings["rtdb:insecure_node"] = true
@@ -111,7 +113,7 @@ func main() {
 		if f.Type == "Firestore" && strings.Contains(f.Path, "insecure_collection") {
 			expectedFindings["firestore:insecure_collection"] = true
 		}
-		if f.Type == "Storage" && (strings.Contains(f.Path, "insecure/secret.txt") || strings.Contains(f.Path, "insecure%2Fsecret.txt")) { 
+		if f.Type == "Storage" && (strings.Contains(f.Path, "insecure/secret.txt") || strings.Contains(f.Path, "insecure%2Fsecret.txt")) {
 			expectedFindings["storage:insecure"] = true
 		}
 		// Check for function
@@ -128,7 +130,7 @@ func main() {
 		// Check for False Positives (Secure resources that should NOT be reported as vulnerable)
 		// Note: "Exists (Auth Required)" is acceptable for private functions if we are authenticated,
 		// but "Publicly Invokable" or "Readable" would be a failure.
-		
+
 		// Use stricter matching to avoid matching "insecure_node" with "secure_node"
 		if f.Type == "RTDB" && strings.Contains(f.Path, "/secure_node.json") {
 			fmt.Printf("❌ False Positive: Found secure RTDB node '%s'\n", f.Path)
@@ -181,7 +183,7 @@ func main() {
 func verifyJSONOutput() error {
 	// Build the command
 	cmd := exec.Command("go", "run", "cmd/firescan/main.go", "--config", "test-fixture/config.json", "scan", "--unauth", "--json", "--rtdb", "--firestore", "--functions", "--storage", "-l", "test-fixture/wordlist.txt")
-	
+
 	// Capture output
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -191,13 +193,13 @@ func verifyJSONOutput() error {
 	// Parse JSON
 	var findings []types.Finding
 	// scanner.Finding is not exported? It is types.Finding.
-	// But types is internal. We can't import internal packages from cmd/e2e if we respect Go rules, 
+	// But types is internal. We can't import internal packages from cmd/e2e if we respect Go rules,
 	// but here we are in the same module.
 	// cmd/e2e/main.go imports firescan/internal/scanner which returns types.Finding.
 	// So we can use types.Finding if we import firescan/internal/types.
-	
+
 	// We need to import "os/exec" and "firescan/internal/types"
-	
+
 	if err := json.Unmarshal(output, &findings); err != nil {
 		return fmt.Errorf("failed to parse JSON output: %v\nOutput start: %s", err, string(output)[:min(len(output), 200)])
 	}
